@@ -56,13 +56,14 @@ async function processJob(job, { api, pd, cfg, log }) {
     const link = await pd.issueLink(folder, {
       days: job.expiryDays,
       password: job.password,
-      downloadCount: cfg.downloadCount
+      downloadCount: cfg.downloadCount,
+      recipients: job.recipients || []
     });
     if (link.targetName && link.targetName !== folder) throw new Error('発行対象が一致しません：' + link.targetName);
     checkExpiry(link.expiresAt, job.expiryDays);
 
-    // 4. 未ログインのブラウザでパスワード必須・内容を確認
-    await pd.verifyLink(link.url, job.password, local.map((f) => f.name));
+    // 4. 未ログインのブラウザでパスワード（またはワンタイムパスワード）必須・内容を確認
+    await pd.verifyLink(link.url, job.password, local.map((f) => f.name), link.authMode);
     return link;
   } catch (e) {
     // 発行済みのリンクが残らないよう、フォルダごとごみ箱へ（失敗しても元のエラーを優先）
@@ -107,12 +108,12 @@ async function main() {
       log(`申請 ${job.requestId}（${job.company}）の処理を開始します`);
       try {
         if (!pd) {
-          pd = new PrimeDrive(cfg.primedrive, { channel: cfg.browserChannel, headless: cfg.headless, log });
+          pd = new PrimeDrive(cfg.primedrive, { channel: cfg.browserChannel, executablePath: cfg.browserExecutablePath, headless: cfg.headless, log });
           await pd.start();
           await pd.login();
         }
         const link = await processJob(job, { api, pd, cfg, log });
-        await api.complete(job.requestId, link.url, link.expiresAt);
+        await api.complete(job.requestId, link.url, link.expiresAt, link.authMode);
         log(`申請 ${job.requestId}：完了しました`);
         processed++;
       } catch (e) {

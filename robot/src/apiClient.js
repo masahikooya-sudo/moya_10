@@ -33,8 +33,8 @@ export class ApiClient {
     return (await this.call('file', { requestId, index })).file;
   }
 
-  async complete(requestId, sendKeyUrl, keyExpiresAt) {
-    return this.call('complete', { requestId, sendKeyUrl, keyExpiresAt });
+  async complete(requestId, sendKeyUrl, keyExpiresAt, authMode) {
+    return this.call('complete', { requestId, sendKeyUrl, keyExpiresAt, authMode });
   }
 
   async fail(requestId, message) {

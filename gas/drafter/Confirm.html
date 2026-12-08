@@ -34,15 +34,15 @@
       <h2>2. 件名・本文</h2>
       <p><b id="subject"></b></p>
       <pre id="body"></pre>
-      <p class="muted">送付ファイル：<span id="files"></span><br>パスワードは別の下書き（②）に記載されます。</p>
+      <p class="muted">送付ファイル：<span id="files"></span><br><span id="auth-note"></span></p>
     </section>
-    <button class="btn" id="btn" disabled>下書きを 2 通作成する</button>
+    <button class="btn" id="btn" disabled>下書きを作成する</button>
   </div>
   <div id="done" style="display:none">
     <section>
       <h2>下書きを作成しました</h2>
       <p>Gmail の「下書き」フォルダで内容を確認し、<b>ご自身で送信</b>してください。<br>
-      パスワードのメールは、本文メールの受信を先方に確認してから送ることを推奨します。</p>
+      <span id="done-note"></span></p>
       <ul id="draft-list"></ul>
       <p><a href="https://mail.google.com/mail/u/0/#drafts" target="_blank">Gmail の下書きフォルダを開く</a></p>
     </section>
@@ -70,6 +70,14 @@ google.script.run.withFailureHandler(err).withSuccessHandler(function (c) {
   $('subject').textContent = c.subject;
   $('body').textContent = c.body;
   $('files').textContent = c.files.join(', ');
+  var otp = c.authMode === 'otp';
+  $('auth-note').textContent = otp
+    ? 'ダウンロードにはワンタイムパスワードが必要です。宛先の方が URL を開いてメールアドレスを入力すると、PrimeDrive からコードが届きます（パスワードのメールは不要です）。'
+    : 'パスワードは別の下書き（②）に記載されます。';
+  $('btn').textContent = otp ? '下書きを作成する' : '下書きを 2 通作成する';
+  $('done-note').textContent = otp
+    ? '宛先の方には、URL を開いたときに PrimeDrive からワンタイムパスワードが届きます。'
+    : 'パスワードのメールは、本文メールの受信を先方に確認してから送ることを推奨します。';
 }).loadPreview(requestId, ticket);
 
 $('btn').onclick = function () {

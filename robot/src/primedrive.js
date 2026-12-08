@@ -24,8 +24,12 @@ export class PrimeDrive {
   }
 
   async start() {
-    this.browser = await chromium.launch({ channel: this.opts.channel, headless: this.opts.headless !== false });
-    this.context = await this.browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' });
+    this.browser = await chromium.launch({
+      channel: this.opts.executablePath ? undefined : this.opts.channel,
+      executablePath: this.opts.executablePath,
+      headless: this.opts.headless !== false
+    });
+    this.context = await this.browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
     this.context.setDefaultTimeout(TIMEOUT);
     this.page = await this.context.newPage();
   }
@@ -236,9 +240,17 @@ export class PrimeDrive {
 
   /**
    * 現在のフォルダ内の項目にダウンロードリンクを発行する。メール送信機能は使わない。
-   * @return {{url:string, expiresAt:string, targetName:string, downloadCount:number}}
+   *
+   * 認証方式は PrimeDrive のポリシーで決まる：
+   *   password … リンクパスワードを入力して発行する
+   *   otp      … ワンタイムパスワードが強制されている。受取人のメールアドレスを登録して発行する
+   *              （登録したアドレスにだけ、リンクを開くときのワンタイムパスワードが届く）
+   * ダウンロード回数がポリシーで固定されている場合は、指定があっても設定しない。
+   *
+   * @param {{days:number, password:string, downloadCount?:number, recipients:string[]}} opts
+   * @return {{url:string, expiresAt:string, targetName:string, authMode:'password'|'otp'}}
    */
-  async issueLink(name, { days, password, downloadCount }) {
+  async issueLink(name, { days, password, downloadCount, recipients = [] }) {
     const p = this.page;
     await this.dismissPopups();
     await this.selectOnly([...this.path, name]);
@@ -249,13 +261,16 @@ export class PrimeDrive {
     // 前回の発行条件が非同期で読み込まれ入力値が上書きされるため、値が落ち着くまで待つ
     const read = () => dlg.evaluate((d) => {
       const q = (n) => d.querySelector(`[name="${n}"]`);
+      const otp = [...d.querySelectorAll('label')].find((l) => l.innerText.trim() === 'ワンタイムパスワード');
       return {
         days: q('availableDays_input').value,
         count: q('downloadCount_input').value,
+        countLocked: q('downloadCount_input').disabled,
         countUnlimited: q('downloadCount_checkbox').checked,
         pwLen: q('downloadPassword_input').value.length,
+        pwLocked: q('downloadPassword_input').disabled,
         pwAuto: q('downloadPassword_checkbox').checked,
-        zipLen: q('zipEncryptPassword_input').value.length
+        otp: !!(otp && otp.querySelector('input').checked)
       };
     });
     let prev = '';
@@ -264,6 +279,14 @@ export class PrimeDrive {
       if (cur === prev && i >= 3) break;
       prev = cur;
       await p.waitForTimeout(400);
+    }
+    const initial = await read();
+    const authMode = initial.pwLocked && initial.otp ? 'otp' : 'password';
+    if (initial.pwLocked && !initial.otp) {
+      throw new Error('リンクパスワードを設定できず、ワンタイムパスワードも有効になっていません（PrimeDrive のポリシーを確認してください）。');
+    }
+    if (authMode === 'otp' && recipients.length === 0) {
+      throw new Error('ワンタイムパスワード方式では受取人のメールアドレスが必要です。');
     }
 
     const setText = async (n, v) => {
@@ -275,50 +298,96 @@ export class PrimeDrive {
       const box = dlg.locator(`input[name="${n}"]`);
       if ((await box.isChecked()) !== on) await box.click();
     };
-    await setChecked('downloadPassword_checkbox', false);
     await setText('availableDays_input', days);
-    if (downloadCount) {
+    const setCount = downloadCount && !initial.countLocked;
+    if (downloadCount && initial.countLocked) {
+      this.log(`ダウンロード回数は PrimeDrive のポリシーで固定（${initial.count} 回）のため、指定（${downloadCount} 回）は使いません`);
+    }
+    if (setCount) {
       await setChecked('downloadCount_checkbox', false);
       await setText('downloadCount_input', downloadCount);
     }
-    await setText('downloadPassword_input', password);
+    if (authMode === 'password') {
+      await setChecked('downloadPassword_checkbox', false);
+      await setText('downloadPassword_input', password);
+    }
     // 入力チェックの結果は少し遅れて反映される
     await this.until(async () => (await dlg.locator('input.validity-invalid').count()) === 0, 5000, '発行条件の入力')
       .catch(async () => { throw new Error('発行条件に入力エラーがあります：' + (await this.popupText())); });
 
     const v = await read();
-    if (v.days !== String(days) || v.pwLen !== password.length || v.pwAuto ||
-        (downloadCount && (v.count !== String(downloadCount) || v.countUnlimited))) {
+    const bad = v.days !== String(days) ||
+      (authMode === 'password' && (v.pwLen !== password.length || v.pwAuto)) ||
+      (authMode === 'otp' && !v.otp) ||
+      (setCount && (v.count !== String(downloadCount) || v.countUnlimited));
+    if (bad) {
       throw new Error('発行条件を入力できませんでした：' + JSON.stringify({ ...v, pwLen: v.pwLen ? '(入力済み)' : 0 }));
     }
     await dlg.locator('button.ProceedButton').click();
+
     const result = p.locator('.MailerSelectDialog .ResultDetail');
-    await this.until(async () => {
+    const addrDlg = p.locator('.MailAddressListInputDialog');
+    const waitNext = (label) => this.until(async () => {
       if (await result.count()) return true;
-      const err = p.locator('.PopupWindow:not(.AccessKeyIssueDialog):not(.MailerSelectDialog)', { hasText: ERROR_TEXT });
+      if (await addrDlg.count()) return true;
+      const err = p.locator('.PopupWindow:not(.AccessKeyIssueDialog):not(.MailerSelectDialog):not(.MailAddressListInputDialog)', { hasText: ERROR_TEXT });
       if (await err.count()) throw new Error('ダウンロードリンクを発行できません：' + (await this.popupText()));
       return false;
-    }, 60000, 'ダウンロードリンク発行');
+    }, 60000, label);
+    await waitNext('ダウンロードリンク発行');
+
+    // ワンタイムパスワード受信可能アドレス指定
+    if (!(await result.count()) && (await addrDlg.count())) {
+      if (authMode !== 'otp' || recipients.length === 0) {
+        throw new Error('想定外の「ワンタイムパスワード受信可能アドレス指定」画面が表示されました。');
+      }
+      const input = addrDlg.locator('input.EmailTagInput__input');
+      for (const addr of recipients) {
+        await input.fill(addr);
+        await input.press('Enter');
+      }
+      const tags = () => addrDlg.locator('.EmailTagValueLabel').allInnerTexts();
+      await this.until(async () => (await tags()).length === recipients.length, 5000, '受取人アドレスの入力');
+      const got = (await tags()).map((t) => t.trim()).sort();
+      if (JSON.stringify(got) !== JSON.stringify([...recipients].sort())) {
+        throw new Error('受取人アドレスを正しく入力できませんでした：' + got.join(', '));
+      }
+      await addrDlg.locator('button.NextButton').click();
+      await this.until(async () => {
+        if (await result.count()) return true;
+        const err = p.locator('.PopupWindow:not(.MailerSelectDialog):not(.MailAddressListInputDialog)', { hasText: ERROR_TEXT });
+        if (await err.count()) throw new Error('ダウンロードリンクを発行できません：' + (await this.popupText()));
+        return false;
+      }, 60000, 'ダウンロードリンク発行');
+      this.log(`ワンタイムパスワードの受取人を登録しました（${recipients.length} 件）`);
+    }
+
     const parsed = parseIssueResult(await result.innerText());
     // 送付方法の選択画面は「閉じる」で閉じる（PrimeDrive からのメール送信はしない）
     await p.locator('.MailerSelectDialog button.CloseTextButton').click();
     await p.locator('.MailerSelectDialog').waitFor({ state: 'detached' });
-    this.log('ダウンロードリンクを発行しました：' + name + '（期限 ' + parsed.expiresAt + '）');
-    return parsed;
+    this.log(`ダウンロードリンクを発行しました：${name}（期限 ${parsed.expiresAt}、${authMode === 'otp' ? 'ワンタイムパスワード' : 'リンクパスワード'}）`);
+    return { ...parsed, authMode };
   }
 
   /**
-   * 発行したリンクを未ログインの別ブラウザで開き、パスワードが必須であること、
-   * 正しいパスワードで期待どおりのファイルが見えることを確認する（ダウンロード回数は消費しない）。
+   * 発行したリンクを未ログインの別ブラウザで開いて確認する（ダウンロード回数は消費しない）。
+   *   password … パスワードが必須であること、正しいパスワードで期待どおりのファイルが見えること
+   *   otp      … ワンタイムパスワードが必須であること（コードは受取人にしか届かないため、ファイル一覧は確認できない）
    */
-  async verifyLink(url, password, expectedNames) {
-    const ctx = await this.browser.newContext({ locale: 'ja-JP' });
+  async verifyLink(url, password, expectedNames, authMode = 'password') {
+    const ctx = await this.browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
     try {
       const p = await ctx.newPage();
       p.setDefaultTimeout(TIMEOUT);
       const pretest = p.waitForResponse((r) => r.url().includes('/api/pretestAccessKey'));
       await p.goto(url, { waitUntil: 'networkidle' });
       const info = (await (await pretest).json()).result || {};
+      if (authMode === 'otp') {
+        if (info.requiredOneTimePassword !== true) throw new Error('発行したリンクにワンタイムパスワードが設定されていません。');
+        this.log('リンクの確認 OK（ワンタイムパスワード必須）');
+        return;
+      }
       if (info.requiredPassword !== true) throw new Error('発行したリンクにパスワードが設定されていません。');
       let entries = null;
       p.on('response', async (r) => {

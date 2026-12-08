@@ -43,6 +43,7 @@ export function loadConfig({ needApi = true } = {}) {
     },
     downloadCount: count,
     browserChannel: process.env.BROWSER_CHANNEL || undefined,
+    browserExecutablePath: process.env.BROWSER_EXECUTABLE_PATH || undefined,
     headless: process.env.HEADLESS !== 'false',
     logDir: path.resolve(ROOT, process.env.LOG_DIR || './logs'),
     workDir: path.resolve(ROOT, './work')

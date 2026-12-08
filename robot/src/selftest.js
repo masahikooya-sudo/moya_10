@@ -27,7 +27,7 @@ const files = ['動作確認1.txt', 'selftest 2.txt'].map((name, i) => {
   return { name, path: p };
 });
 
-const pd = new PrimeDrive(cfg.primedrive, { channel: cfg.browserChannel, headless: cfg.headless, log });
+const pd = new PrimeDrive(cfg.primedrive, { channel: cfg.browserChannel, executablePath: cfg.browserExecutablePath, headless: cfg.headless, log });
 let ok = false;
 try {
   await pd.start();
@@ -37,9 +37,10 @@ try {
   await pd.openPath([...cfg.primedrive.baseFolder, folder]);
   await pd.upload(files);
   await pd.openPath(cfg.primedrive.baseFolder);
-  const link = await pd.issueLink(folder, { days: 3, password, downloadCount: cfg.downloadCount });
+  // ワンタイムパスワード方式の場合の受取人。example.com は実在しない宛先なので、コードは誰にも届かない
+  const link = await pd.issueLink(folder, { days: 3, password, downloadCount: cfg.downloadCount, recipients: ['selftest@example.com', 'selftest2@example.com'] });
   checkExpiry(link.expiresAt, 3);
-  await pd.verifyLink(link.url, password, files.map((f) => f.name));
+  await pd.verifyLink(link.url, password, files.map((f) => f.name), link.authMode);
   ok = true;
 } catch (e) {
   const shot = path.join(cfg.logDir, `selftest-error-${Date.now()}.png`);

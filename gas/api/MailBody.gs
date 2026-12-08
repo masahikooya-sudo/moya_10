@@ -3,18 +3,34 @@
  * GAS のサービスに依存しない部分は test/maildraft.test.js で検証する。
  */
 
-/** 本文テンプレートに送付キー情報を差し込む。{{URL}} が無ければ末尾に追記する。 */
-function renderMailBody(body, url, expiresAtText) {
+var RECEIVE_GUIDE = {
+  password: '※ダウンロード用パスワードは別メールにてお送りします。',
+  otp: '※URL を開くとメールアドレスの入力を求められます。本メールの宛先のメールアドレスを入力して「送信」を押すと、' +
+    'ワンタイムパスワード（6 桁）がメールで届きますので、画面に入力してダウンロードしてください。'
+};
+
+/**
+ * 本文テンプレートに送付キー情報を差し込む。
+ *   {{URL}} {{有効期限}} {{受取方法}}（認証方式に応じた受け取り方の案内）を置き換える。
+ *   {{URL}} が無ければ末尾に URL・有効期限・受け取り方を追記する。
+ *   ワンタイムパスワード方式で {{受取方法}} が無い場合は、受け取り方を末尾に追記する
+ *   （受取人がパスワードを待ってしまわないように）。
+ * @param {string} authMode 'password' | 'otp'
+ */
+function renderMailBody(body, url, expiresAtText, authMode) {
+  var guide = RECEIVE_GUIDE[authMode === 'otp' ? 'otp' : 'password'];
   var text = String(body);
+  var hasGuide = text.indexOf('{{受取方法}}') >= 0;
   if (text.indexOf('{{URL}}') < 0) {
     text = text.replace(/\s*$/, '') + '\n\n' +
       '■ダウンロードURL\n' + url + '\n' +
       '■有効期限\n' + expiresAtText + '\n' +
-      '※ダウンロード用パスワードは別メールにてお送りします。\n';
+      (hasGuide ? '' : guide + '\n');
   } else {
     text = text.split('{{URL}}').join(url);
+    if (!hasGuide && authMode === 'otp') text = text.replace(/\s*$/, '') + '\n\n' + guide + '\n';
   }
-  return text.split('{{有効期限}}').join(expiresAtText);
+  return text.split('{{有効期限}}').join(expiresAtText).split('{{受取方法}}').join(guide);
 }
 
 function renderPasswordMail(subject, company, password, expiresAtText) {
@@ -74,6 +90,7 @@ function gasRandomBytes_() {
 if (typeof module !== 'undefined') {
   module.exports = {
     renderMailBody: renderMailBody,
+    RECEIVE_GUIDE: RECEIVE_GUIDE,
     renderPasswordMail: renderPasswordMail,
     generatePassword: generatePassword,
     PASSWORD_CHARSETS: PASSWORD_CHARSETS

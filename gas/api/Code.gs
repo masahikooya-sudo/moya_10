@@ -106,6 +106,8 @@ function robotQueue_(req) {
         folderName: r.requestId,
         files: r.files.map(function (f) { return f.name; }),
         password: r.linkPassword,
+        // ワンタイムパスワード方式では、ここに登録したアドレスにだけコードが届く
+        recipients: splitAddresses_(r.to).concat(splitAddresses_(r.cc)),
         expiryDays: r.expiryDays,
         company: r.company
       }
@@ -139,9 +141,14 @@ function robotComplete_(req) {
   if (url.indexOf(prop_('SENDKEY_URL_PREFIX')) !== 0) {
     throw new Error('送付キー URL の形式が想定と異なります：' + url);
   }
+  var authMode = req.authMode || 'password';
+  if (['password', 'otp'].indexOf(authMode) < 0) throw new Error('authMode が不正です：' + authMode);
   var r = transition_(req.requestId, [STATUS.PROCESSING], function (r) {
     r.status = STATUS.ISSUED;
     r.sendKeyUrl = url;
+    r.linkAuth = authMode;
+    // ワンタイムパスワード方式ではリンクパスワードを使わないため、保存しない
+    if (authMode === 'otp') r.linkPassword = '';
     r.issuedAt = new Date();
     r.keyExpiresAt = req.keyExpiresAt ? new Date(req.keyExpiresAt)
       : new Date(Date.now() + Number(r.expiryDays) * 24 * 60 * 60 * 1000);
@@ -182,19 +189,28 @@ function verifyTicket_(req, r) {
   }
 }
 
+function splitAddresses_(text) {
+  return text ? String(text).split(/,\s*/).filter(Boolean) : [];
+}
+
 function draftContent_(r, includePassword) {
   var expires = formatJst_(r.keyExpiresAt);
+  var authMode = r.linkAuth === 'otp' ? 'otp' : 'password';
   var c = {
     requestId: r.requestId,
     company: r.company,
-    to: r.to ? r.to.split(/,\s*/) : [],
-    cc: r.cc ? r.cc.split(/,\s*/) : [],
+    to: splitAddresses_(r.to),
+    cc: splitAddresses_(r.cc),
     subject: r.subject,
-    body: renderMailBody(r.body, r.sendKeyUrl, expires),
+    body: renderMailBody(r.body, r.sendKeyUrl, expires, authMode),
     files: r.files.map(function (f) { return f.name; }),
-    expiresAt: expires
+    expiresAt: expires,
+    authMode: authMode
   };
-  if (includePassword) c.passwordMail = renderPasswordMail(r.subject, r.company, r.linkPassword, expires);
+  // ワンタイムパスワード方式ではパスワードの下書きは作らない
+  if (includePassword && authMode === 'password') {
+    c.passwordMail = renderPasswordMail(r.subject, r.company, r.linkPassword, expires);
+  }
   return c;
 }
 

@@ -31,3 +31,21 @@ test('パスワードは指定長で全文字種を含み、紛らわしい文�
     assert.doesNotMatch(pw, /[0O1lI]/);
   }
 });
+
+test('ワンタイムパスワード方式：{{URL}} が無ければ URL・期限・受け取り方を追記（パスワード別送の案内は出さない）', () => {
+  const body = m.renderMailBody('本文です。', URL, '期限X', 'otp');
+  assert.match(body, /■ダウンロードURL\n/);
+  assert.match(body, /ワンタイムパスワード（6 桁）/);
+  assert.doesNotMatch(body, /別メール/);
+});
+
+test('ワンタイムパスワード方式：{{受取方法}} が無いテンプレートには受け取り方を末尾に追記する', () => {
+  const body = m.renderMailBody('URL：{{URL}}\n期限：{{有効期限}}', URL, '期限X', 'otp');
+  assert.ok(body.startsWith(`URL：${URL}\n期限：期限X\n\n※URL を開くと`));
+});
+
+test('{{受取方法}} は認証方式に応じた案内に置き換わる', () => {
+  const tpl = 'URL：{{URL}}\n{{受取方法}}';
+  assert.strictEqual(m.renderMailBody(tpl, URL, 'x', 'password'), `URL：${URL}\n${m.RECEIVE_GUIDE.password}`);
+  assert.strictEqual(m.renderMailBody(tpl, URL, 'x', 'otp'), `URL：${URL}\n${m.RECEIVE_GUIDE.otp}`);
+});

@@ -17,7 +17,8 @@ var REQUEST_COLUMNS = [
   'files', 'folderId', 'warnings',
   'decidedAt', 'approverComment',
   'robotLockedAt', 'sendKeyUrl', 'linkPassword', 'keyExpiresAt', 'issuedAt', 'errorMessage',
-  'ticketHash', 'ticketExpiresAt', 'ticketUsed', 'draftedAt'
+  'ticketHash', 'ticketExpiresAt', 'ticketUsed', 'draftedAt',
+  'linkAuth' // リンクの認証方式：password / otp（PrimeDrive のポリシーで決まる）
 ];
 
 var STATUS = {
@@ -40,7 +41,16 @@ function getSpreadsheet_() {
 function getSheet_(name) {
   var sheet = getSpreadsheet_().getSheetByName(name);
   if (!sheet) throw new Error('シート「' + name + '」がありません。setupSheets() を実行してください。');
+  if (name === SHEETS.REQUESTS) ensureRequestHeader_(sheet);
   return sheet;
+}
+
+/** 列を追加した版へ更新したとき、既存シートの見出し行に足りない列名を書き足す。 */
+function ensureRequestHeader_(sheet) {
+  var have = sheet.getLastColumn();
+  if (have === 0 || have >= REQUEST_COLUMNS.length) return;
+  sheet.getRange(1, have + 1, 1, REQUEST_COLUMNS.length - have)
+    .setValues([REQUEST_COLUMNS.slice(have)]);
 }
 
 /** 初回のみ実行：必要なシートとヘッダーを作成する。 */

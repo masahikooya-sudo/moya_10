@@ -1,7 +1,9 @@
 /**
  * Gmail 下書き作成アプリ（実行ユーザー：アクセスしたユーザー／アクセス：ドメイン内）
  *
- * 申請者本人の Gmail に下書きを 2 通（本文＋URL、パスワード）作成する。メールは送信しない。
+ * 申請者本人の Gmail に下書きを作成する。メールは送信しない。
+ *   リンクパスワード方式：本文＋URL と、パスワードの 2 通
+ *   ワンタイムパスワード方式：本文＋URL の 1 通（コードは受取人に PrimeDrive から届く）
  *
  * スクリプトプロパティ：
  *   API_URL         gas/api のデプロイ URL
@@ -56,13 +58,12 @@ function createDrafts(requestId, ticket, confirmedRecipients) {
   var c = callApi_({ action: 'redeem', requestId: requestId, ticket: ticket }).content;
   var options = c.cc.length ? { cc: c.cc.join(',') } : {};
   var main = GmailApp.createDraft(c.to.join(','), c.subject, c.body, options);
-  var pw = GmailApp.createDraft(c.to.join(','), c.passwordMail.subject, c.passwordMail.body, options);
-  callApi_({ action: 'drafted', requestId: requestId, ticket: ticket, draftCount: 2 });
+  var drafts = [{ label: '① 本文（ダウンロードURL）', subject: c.subject, id: main.getMessage().getId() }];
+  if (c.passwordMail) {
+    var pw = GmailApp.createDraft(c.to.join(','), c.passwordMail.subject, c.passwordMail.body, options);
+    drafts.push({ label: '② パスワード', subject: c.passwordMail.subject, id: pw.getMessage().getId() });
+  }
+  callApi_({ action: 'drafted', requestId: requestId, ticket: ticket, draftCount: drafts.length });
 
-  return {
-    drafts: [
-      { label: '① 本文（ダウンロードURL）', subject: c.subject, id: main.getMessage().getId() },
-      { label: '② パスワード', subject: c.passwordMail.subject, id: pw.getMessage().getId() }
-    ]
-  };
+  return { drafts: drafts, authMode: c.authMode };
 }

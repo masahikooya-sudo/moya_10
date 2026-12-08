@@ -21,6 +21,7 @@ function createWorld() {
     return {
       rows,
       getLastRow: () => rows.length,
+      getLastColumn: () => (rows[0] ? rows[0].length : 0),
       appendRow: (r) => rows.push(r.map((x) => (typeof x === 'string' && x.startsWith("'") ? x.slice(1) : x))),
       setFrozenRows: () => {},
       getRange: (r, c, nr, nc) => ({
@@ -245,4 +246,37 @@ test('数式と解釈される文字列は先頭に \' を付けて保存する'
   assert.strictEqual(row[col('subject')], '\'=HYPERLINK("http://x")');
   assert.strictEqual(row[col('linkPassword')], "'-abc");
   assert.strictEqual(row[col('expiryDays')], 7);
+});
+
+test('ワンタイムパスワード方式：受取人をロボットに渡し、下書きは本文の 1 通だけ', () => {
+  const w = createWorld();
+  const id = submit(w).requestId;
+  w.user = 'boss@example.co.jp';
+  w.webapp.approveRequest(id, '', { recipients: true, files: true, purpose: true });
+  const job = w.callApi({ action: 'queue', token: 'robot-token' }).job;
+  assert.deepStrictEqual(job.recipients, ['yamada@abc-shoji.co.jp', 'hanako@example.co.jp']);
+  assert.match(w.callApi({ action: 'complete', token: 'robot-token', requestId: id, sendKeyUrl: 'https://example.primedrive.jp/s/OTP', authMode: 'bad' }).error, /authMode/);
+  assert.ok(w.callApi({ action: 'complete', token: 'robot-token', requestId: id, sendKeyUrl: 'https://example.primedrive.jp/s/OTP', authMode: 'otp' }).ok);
+  const row = () => w.sheets['申請'].rows.find((r) => r[0] === id);
+  const col = (n) => w.webapp.REQUEST_COLUMNS.indexOf(n);
+  assert.strictEqual(row()[col('linkAuth')], 'otp');
+  assert.strictEqual(row()[col('linkPassword')], '', 'ワンタイムパスワード方式ではリンクパスワードを保存しない');
+
+  w.user = 'taro@example.co.jp';
+  const ticket = new URL(w.webapp.issueDraftTicket(id)).searchParams.get('ticket');
+  const preview = w.drafter.loadPreview(id, ticket);
+  assert.strictEqual(preview.authMode, 'otp');
+  assert.match(preview.body, /ワンタイムパスワード/);
+  const out = w.drafter.createDrafts(id, ticket, ['yamada@abc-shoji.co.jp', 'hanako@example.co.jp']);
+  assert.strictEqual(out.drafts.length, 1);
+  assert.strictEqual(w.drafts.length, 1);
+  assert.strictEqual(w.webapp.getRequest(id).status, '下書き作成済み');
+});
+
+test('既存シートに列が足りなければ見出しを書き足す', () => {
+  const w = createWorld();
+  const header = w.sheets['申請'].rows[0];
+  header.pop(); // 旧版（linkAuth なし）の見出しを再現
+  submit(w);
+  assert.strictEqual(w.sheets['申請'].rows[0].at(-1), 'linkAuth');
 });
